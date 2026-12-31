@@ -5,6 +5,17 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.2.3] — 2027-01-01
+
+### Added
+
+- `conform` module: Rust SVG 2 Candidate Recommendation secure-static
+  conformance lens returning diagnostics-v1 reports (profile
+  `svg_2_secure_static`, alias `svg-secure-static`): processing rules
+  (script, animation, interaction, event handlers, CSS references) and
+  external-reference rules (fragments and data: image URLs allowed to depth
+  3; network/relative/CSS references rejected).
+
 ## [Unreleased]
 
 ### Other
