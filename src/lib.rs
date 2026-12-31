@@ -115,6 +115,10 @@
 //! * [`datauri`] — the SVG-subset data URI parse/encode; [`input_policy`] —
 //!   the pre-parse DTD policy and the `:svg` file sniff (EMF/PNG/PostScript
 //!   concepts stay out of this crate per the model-driven law).
+//! * [`conform`] — the SVG 2 secure-static conformance lens
+//!   (`svg_2_secure_static`): processing features (script, animation,
+//!   interaction) and external references, reported as a diagnostics-v1
+//!   `eikogram::diagnostics::Report`.
 //!
 //! ## Boundaries
 //!
@@ -128,6 +132,7 @@
 //! model). EMF/PNG/PostScript concerns live in their own models.
 
 pub mod class_suffixer;
+pub mod conform;
 pub mod css;
 pub mod datauri;
 pub mod decode;
