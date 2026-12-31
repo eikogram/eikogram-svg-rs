@@ -19,8 +19,9 @@ name = "eikogram_svg"
 gradients = ["eikogram/gradients"]
 
 [dependencies]
-eikogram = { version = "0.1.2" }
+eikogram = { version = "0.1.2", features = ["diagnostics"] }
 quick-xml = "0.42"
+serde_json = "1"
 
 [dev-dependencies]
 # The rasterization lane (the eikogram -> eikopixel projection) is exercised
