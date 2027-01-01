@@ -32,6 +32,28 @@ profiles exist — never a compromise between them:
 eikogram-svg = "0.2"
 ```
 
+## Hardening and fidelity helpers
+
+Adopted from Photocraft's [`craft-svg`](https://github.com/storytold/craft-libs)
+(MIT OR Apache-2.0; EffectCraft contributors; see [`NOTICE`](NOTICE)), adapted
+to the eikogram-svg model:
+
+* `sniff` / `svgz` — SVG magic sniffing, bounded single-gzip-layer SVGZ
+  unpacking and UTF-8/UTF-16/ISO 8859-1 encoding detection;
+* `guard` / `preflight` — pre-parse limits for entity expansion, attribute
+  work, nesting depth, node count and DTD policy, with a shared allowance for
+  embedded documents;
+* `simple_css` / `selector_index` — a compatibility CSS subset parser with
+  indexed selector matching and a `MatchBudget` work budget;
+* `doc_style` — presentation-attribute + stylesheet + inline-`style` cascade,
+  percentage/unit length resolution, paint references and `viewBox` /
+  `preserveAspectRatio` transforms (with `affine::Affine`);
+* `color` / `transform_compat` — CSS colour parsing and permissive SVG
+  transform-list recovery;
+* `embedded_image` — the validated embedded-image resolver: data URLs only,
+  raster pixel/byte/work budgets, embedded SVG/SVGZ limits and refusal of
+  external references.
+
 ## Links
 
 * crates.io: <https://crates.io/crates/eikogram-svg>

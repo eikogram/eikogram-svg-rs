@@ -120,6 +120,32 @@
 //!   interaction) and external references, reported as a diagnostics-v1
 //!   `eikogram::diagnostics::Report`.
 //!
+//! ## Hardening and fidelity helpers (Photocraft adoption)
+//!
+//! Adopted from Photocraft's `craft-libs/crates/svg` (MIT OR Apache-2.0;
+//! EffectCraft contributors; see `NOTICE`), adapted to the eikogram-svg model:
+//!
+//! * [`sniff`] / [`svgz`] — SVG magic sniffing, bounded SVGZ gzip unpacking
+//!   (one gzip layer; nested gzip refused) and UTF-8/UTF-16/ISO 8859-1
+//!   decoding with XML-declaration detection;
+//! * [`guard`] / [`preflight`] — pre-parse limits: entity expansion and
+//!   markup entities, attribute counts and attribute work, element nesting
+//!   depth, node budget and DTD policy, with a shared preflight allowance
+//!   for embedded documents;
+//! * [`simple_css`] / [`selector_index`] — the compatibility CSS subset
+//!   parser with indexed matching and matching-work budget ([`simple_css::MatchBudget`]),
+//!   and the selector candidate index;
+//! * [`doc_style`] — presentation-attribute + stylesheet + inline-`style`
+//!   cascade, percentage/unit length resolution, paint references and
+//!   `viewBox` / `preserveAspectRatio` transforms (with [`affine::Affine`]);
+//! * [`color`] — CSS colour parsing and the floating-point compatibility
+//!   grammar;
+//! * [`transform_compat`] — permissive SVG transform-list recovery and CSS
+//!   transform conversion;
+//! * [`embedded_image`] — the validated embedded-image resolver: data URLs,
+//!   raster pixel/byte/work budgets, embedded SVG (and SVGZ) limits, and
+//!   refusal of external references.
+//!
 //! ## Boundaries
 //!
 //! The `eikogram` module is the projection to and from the Eikogram Drawing
@@ -150,6 +176,21 @@ pub mod serialize;
 pub mod svg_document;
 pub mod svg_mapping;
 pub mod transform;
+
+// SVG hardening and fidelity helpers adopted from Photocraft's craft-svg
+// (MIT OR Apache-2.0; EffectCraft contributors). See `NOTICE`.
+pub mod affine;
+pub mod color;
+pub mod doc_style;
+pub mod embedded_image;
+pub mod guard;
+mod numbers;
+pub mod preflight;
+pub mod selector_index;
+pub mod simple_css;
+pub mod sniff;
+pub mod svgz;
+pub mod transform_compat;
 
 pub use decode::decode;
 pub use dom::{Attribute, Document, Element, Node, Text, XmlDeclaration};

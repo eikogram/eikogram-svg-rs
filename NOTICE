@@ -1,0 +1,100 @@
+eikogram-svg NOTICE
+
+eikogram-svg itself is licensed under BSD-2-Clause (see LICENSE). Portions of
+this crate are adapted from third-party open-source work, as listed below. All
+adopted code is permissively licensed (MIT / Apache-2.0 / Zlib / 0BSD); no GPL
+or other copyleft code is included.
+
+Adopted SVG hardening and fidelity modules
+==========================================
+
+Source: Photocraft craft-libs, crate `craft-svg`
+        https://github.com/storytold/craft-libs (crates/svg)
+Copyright (c) 2026 ArtCraft Team and the craft-libs contributors.
+Licensed under the MIT License or the Apache License, Version 2.0, at your
+option (MIT OR Apache-2.0).
+
+Adapted files in this repository (eikogram-svg `src/`):
+  affine.rs           new minimal affine type replacing upstream's kurbo usage
+  color.rs            ported from craft-svg src/color.rs
+  color/compat.rs     ported from craft-svg src/color/compat.rs
+  doc_style.rs        ported from craft-svg src/doc_style.rs, adapted to the
+                      eikogram-svg DOM
+  embedded_image.rs   adapted from craft-svg src/tree/validated.rs,
+                      src/tree/image_href.rs, src/href.rs and the ImageResolver
+                      accounting in src/tree.rs (no usvg renderer)
+  guard.rs            ported from craft-svg src/guard.rs
+  numbers.rs          number-list scanner from craft-svg src/prefix_path.rs
+  preflight.rs        adapted from craft-svg src/preflight.rs (quick-xml
+                      decoder instead of roxmltree)
+  selector_index.rs   ported from craft-svg src/selector_index.rs, adapted to
+                      the eikogram-svg DOM
+  simple_css.rs       ported from craft-svg src/simple_css.rs
+  sniff.rs            ported from craft-svg src/sniff.rs
+  svgz.rs             ported from craft-svg src/svgz.rs
+  transform_compat.rs ported from craft-svg src/transform_compat.rs
+
+Portions of those upstream modules in turn originate in EffectCraft and
+VectorCraft (https://github.com/storytold/effectcraft,
+https://github.com/storytold/vectorcraft), Copyright (c) 2026 ArtCraft Team
+and the EffectCraft/VectorCraft contributors, MIT OR Apache-2.0:
+
+  * simple_css: parser/matcher and structural tests from EffectCraft
+    `60e2cbbbe3d73c0a9074c25a1a615ccfec18721c`, originally by FredApps; nested
+    at-rule skipping and its regression test preserve NetterSilver's
+    `10e173c0e49696ad335e3da8a069889c089b09a6`.
+  * transform_compat: transform-list recovery from EffectCraft
+    `94e1c86d89a866771f80ad1610afda9aa12e85d8` (Brandon Thomas); bounded safe
+    argument matching by Altynzhan Karybai,
+    `4035d181329e847d7a57bf3d059502ea2c91b560`.
+  * color/compat: Brandon Thomas's original implementation at
+    `94e1c86d89a866771f80ad1610afda9aa12e85d8`, with NetterSilver's
+    finite-channel checks at
+    `e244d642350787aaa7028470855368165012d029`.
+  * numbers: EffectCraft `pathdata.rs` at
+    `05fc7f28352361f8f183da900ac5f4dfc9b69799` (Brandon Thomas; NetterSilver;
+    FredApps).
+  * doc_style: extracted from EffectCraft.
+
+The image-resolver design and several hardening semantics derive from
+usvg/resvg (https://github.com/linebender/resvg), Apache-2.0 OR MIT,
+Copyright 2017 the Resvg Authors and 2018-2025 the Resvg Authors; and from
+simplecss (https://github.com/linebender/simplecss), MIT OR Apache-2.0,
+SimpleCSS Authors.
+
+MIT License (Photocraft craft-libs)
+
+Copyright (c) 2026 ArtCraft Team and the craft-libs contributors
+
+Permission is hereby granted, free of charge, to any person obtaining a copy
+of this software and associated documentation files (the "Software"), to deal
+in the Software without restriction, including without limitation the rights
+to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+copies of the Software, and to permit persons to whom the Software is
+furnished to do so, subject to the following conditions:
+
+The above copyright notice and this permission notice shall be included in all
+copies or substantial portions of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+SOFTWARE.
+
+The Apache License, Version 2.0 is available at
+https://www.apache.org/licenses/LICENSE-2.0 and in the upstream craft-libs
+repository (LICENSE-APACHE).
+
+Third-party dependencies added for the adopted modules
+======================================================
+
+  * data-url 0.3.2 — Copyright Simon Sapin and contributors,
+    MIT OR Apache-2.0 (https://github.com/servo/rust-url)
+  * flate2 1.2.0 — MIT OR Apache-2.0
+  * miniz_oxide 0.9.1 — MIT OR Zlib OR Apache-2.0
+  * crc32fast 1.5.6 — MIT OR Apache-2.0
+  * adler2 2.0.1 — 0BSD OR MIT OR Apache-2.0
+  * simd-adler32 0.3.10 — MIT
