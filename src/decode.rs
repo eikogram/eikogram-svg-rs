@@ -23,6 +23,74 @@ use crate::namespace::{namespace_declaration, resolve_prefix, NamespaceScope};
 /// tags, elements after the root, non-whitespace text after the root) and
 /// [`Error::NoRoot`] when there is no root element.
 pub fn decode(content: &str) -> Result<Document, Error> {
+    match decode_inner(content, None) {
+        Ok((document, _)) => Ok(document),
+        Err(DecodeLimitError::Xml(error)) => Err(error),
+        Err(DecodeLimitError::NodesLimit) => unreachable!("no node limit was set"),
+    }
+}
+
+/// Why a bounded decode stopped.
+#[derive(Debug)]
+pub(crate) enum DecodeLimitError {
+    /// The input is not well-formed XML (the same error [`decode`] returns).
+    Xml(Error),
+    /// The document would hold more nodes than the limit.
+    NodesLimit,
+}
+
+impl From<Error> for DecodeLimitError {
+    fn from(error: Error) -> Self {
+        DecodeLimitError::Xml(error)
+    }
+}
+
+/// Decodes like [`decode`], refusing a document with more than `max_nodes` nodes.
+///
+/// Nodes are counted as the model holds them: the document root counts one,
+/// then every element, text, CDATA, comment, processing instruction,
+/// declaration and DOCTYPE node. Checking happens as nodes are created, so a
+/// hostile document is refused before it can allocate unboundedly.
+///
+/// # Errors
+///
+/// Returns [`DecodeLimitError::Xml`] for malformed input and
+/// [`DecodeLimitError::NodesLimit`] once the cap is passed.
+pub(crate) fn decode_with_node_limit(
+    content: &str,
+    max_nodes: u32,
+) -> Result<(Document, u32), DecodeLimitError> {
+    decode_inner(content, Some(max_nodes))
+}
+
+struct NodeCounter {
+    count: u32,
+    limit: Option<u32>,
+}
+
+impl NodeCounter {
+    fn new(limit: Option<u32>) -> Result<Self, DecodeLimitError> {
+        // The document root itself is one node.
+        if limit.is_some_and(|limit| limit < 1) {
+            return Err(DecodeLimitError::NodesLimit);
+        }
+        Ok(NodeCounter { count: 1, limit })
+    }
+
+    fn add(&mut self) -> Result<(), DecodeLimitError> {
+        self.count = self.count.saturating_add(1);
+        if self.limit.is_some_and(|limit| self.count > limit) {
+            return Err(DecodeLimitError::NodesLimit);
+        }
+        Ok(())
+    }
+}
+
+fn decode_inner(
+    content: &str,
+    max_nodes: Option<u32>,
+) -> Result<(Document, u32), DecodeLimitError> {
+    let mut counter = NodeCounter::new(max_nodes)?;
     let mut reader = Reader::from_str(content);
     let mut scopes: Vec<NamespaceScope> = vec![NamespaceScope::default()];
     let mut prolog: Vec<Node> = Vec::new();
@@ -35,25 +103,30 @@ pub fn decode(content: &str) -> Result<Document, Error> {
         match event {
             Event::Start(start) => {
                 let element = build_element(&start, &mut scopes)?;
+                counter.add()?;
                 scopes.push(declarations_scope(&element.attributes));
                 stack.push(element);
             }
             Event::Empty(start) => {
                 let element = build_element(&start, &mut scopes)?;
+                counter.add()?;
                 let node = Node::Element(element);
                 attach(node, &mut stack, &mut root, &mut prolog, &mut epilog)?;
             }
             Event::End(_) => {
                 scopes.pop();
                 let element = stack.pop().ok_or_else(|| {
-                    Error::Xml("closing tag without matching opening tag".to_string())
+                    DecodeLimitError::Xml(Error::Xml(
+                        "closing tag without matching opening tag".to_string(),
+                    ))
                 })?;
                 let node = Node::Element(element);
                 attach(node, &mut stack, &mut root, &mut prolog, &mut epilog)?;
             }
             Event::Text(text) => {
                 let content = text.xml10_content();
-                let decoded = unescape(&content)?;
+                let decoded = unescape(&content).map_err(Error::from)?;
+                counter.add()?;
                 let node = Node::Text(Text(decoded.into_owned()));
                 attach(node, &mut stack, &mut root, &mut prolog, &mut epilog)?;
             }
@@ -63,19 +136,24 @@ pub fn decode(content: &str) -> Result<Document, Error> {
                 // content node). `&gt;` in text must serialize back as
                 // `&gt;` via the text escaping rules.
                 let raw = format!("&{};", reference.into_inner());
-                let decoded = unescape(&raw)?;
+                let decoded = unescape(&raw).map_err(Error::from)?;
                 let node = Node::Text(Text(decoded.into_owned()));
-                attach_coalescing(node, &mut stack, &mut root, &mut prolog, &mut epilog);
+                if attach_coalescing(node, &mut stack, &mut root, &mut prolog, &mut epilog) {
+                    counter.add()?;
+                }
             }
             Event::CData(cdata) => {
+                counter.add()?;
                 let node = Node::CData(normalize_eols(&cdata.into_inner()).into_owned());
                 attach(node, &mut stack, &mut root, &mut prolog, &mut epilog)?;
             }
             Event::Comment(comment) => {
+                counter.add()?;
                 let node = Node::Comment(normalize_eols(&comment.xml10_content()).into_owned());
                 attach(node, &mut stack, &mut root, &mut prolog, &mut epilog)?;
             }
             Event::PI(pi) => {
+                counter.add()?;
                 let node = Node::ProcessingInstruction {
                     target: normalize_eols(pi.target()).into_owned(),
                     content: normalize_eols(pi.content()).into_owned(),
@@ -83,6 +161,7 @@ pub fn decode(content: &str) -> Result<Document, Error> {
                 attach(node, &mut stack, &mut root, &mut prolog, &mut epilog)?;
             }
             Event::Decl(decl) => {
+                counter.add()?;
                 let node = Node::Declaration(XmlDeclaration {
                     raw: normalize_eols(&decl).into_owned(),
                 });
@@ -90,8 +169,11 @@ pub fn decode(content: &str) -> Result<Document, Error> {
             }
             Event::DocType(doctype) => {
                 if root.is_some() || !stack.is_empty() {
-                    return Err(Error::Xml("DOCTYPE after the root element".to_string()));
+                    return Err(DecodeLimitError::Xml(Error::Xml(
+                        "DOCTYPE after the root element".to_string(),
+                    )));
                 }
+                counter.add()?;
                 prolog.push(Node::DocType(
                     normalize_eols(&doctype.xml10_content()).into_owned(),
                 ));
@@ -101,17 +183,20 @@ pub fn decode(content: &str) -> Result<Document, Error> {
     }
 
     if !stack.is_empty() {
-        return Err(Error::Xml(
+        return Err(DecodeLimitError::Xml(Error::Xml(
             "unclosed element(s) at end of input".to_string(),
-        ));
+        )));
     }
-    let root = root.ok_or(Error::NoRoot)?;
+    let root = root.ok_or(DecodeLimitError::Xml(Error::NoRoot))?;
     check_epilog(&epilog)?;
-    Ok(Document {
-        prolog,
-        root: Some(root),
-        epilog,
-    })
+    Ok((
+        Document {
+            prolog,
+            root: Some(root),
+            epilog,
+        },
+        counter.count,
+    ))
 }
 
 fn check_epilog(epilog: &[Node]) -> Result<(), Error> {
@@ -156,32 +241,35 @@ fn attach(
 }
 
 /// Attaches a text node, coalescing with an immediately preceding text node
-/// (entity references resolve into the surrounding text content).
+/// (entity references resolve into the surrounding text content). Returns
+/// whether a new node was added.
 fn attach_coalescing(
     node: Node,
     stack: &mut [Element],
     root: &mut Option<Element>,
     prolog: &mut Vec<Node>,
     epilog: &mut Vec<Node>,
-) {
+) -> bool {
     let Node::Text(Text(decoded)) = node else {
         unreachable!("attach_coalescing only handles text nodes");
     };
     if let Some(top) = stack.last_mut() {
-        append_text(&mut top.children, decoded);
-        return;
+        return append_text(&mut top.children, decoded);
     }
     if root.is_some() {
-        append_text(epilog, decoded);
+        append_text(epilog, decoded)
     } else {
-        append_text(prolog, decoded);
+        append_text(prolog, decoded)
     }
 }
-fn append_text(nodes: &mut Vec<Node>, content: String) {
+
+fn append_text(nodes: &mut Vec<Node>, content: String) -> bool {
     if let Some(Node::Text(Text(existing))) = nodes.last_mut() {
         existing.push_str(&content);
+        false
     } else {
         nodes.push(Node::Text(Text(content)));
+        true
     }
 }
 

@@ -19,7 +19,12 @@ name = "eikogram_svg"
 gradients = ["eikogram/gradients"]
 
 [dependencies]
+# data-url: WHATWG data: URL parsing/streaming decode (MIT OR Apache-2.0,
+# no dependencies), used by the validated embedded-image resolver.
+data-url = "0.3.2"
 eikogram = { version = "0.1.2", features = ["diagnostics"] }
+# flate2 with the pure-Rust backend: SVGZ (gzip) inflate/compress, bounded.
+flate2 = { version = "1", default-features = false, features = ["rust_backend"] }
 quick-xml = "0.42"
 serde_json = "1"
 

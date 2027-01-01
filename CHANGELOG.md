@@ -18,6 +18,19 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+
+- SVG hardening/fidelity modules adopted from Photocraft's `craft-svg`
+  (MIT OR Apache-2.0; see `NOTICE`): `simple_css` + `selector_index` CSS
+  subset with matching budget, `doc_style` presentation/stylesheet/inline
+  cascade with unit and `viewBox`/`preserveAspectRatio` helpers, `sniff` +
+  `svgz` bounded single-gzip-layer SVGZ and encoding detection, `guard` +
+  `preflight` pre-parse limits (entities, attributes, depth, nodes, DTD),
+  `color`, `transform_compat`, `affine`, and the validated `embedded_image`
+  resolver (data URLs only, pixel/byte/work budgets, external references
+  refused). New pure-Rust dependencies: `data-url` and `flate2` (rust
+  backend).
+
 ### Other
 
 - Release
