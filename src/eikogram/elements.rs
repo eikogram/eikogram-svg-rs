@@ -8,6 +8,14 @@ use std::collections::HashMap;
 use crate::eikogram::paint::{Paint, Stroke};
 use eikogram::Matrix;
 
+/// The SVG fill-rule property for filled paths.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum FillRule {
+    #[default]
+    NonZero,
+    EvenOdd,
+}
+
 /// An element's resolved paint pair plus its clip reference. With the
 /// `gradients` feature it also carries the opacity attributes
 /// (`fill-opacity`, `stroke-opacity`, and the element-level `opacity`; all
@@ -17,6 +25,8 @@ pub struct Style {
     pub fill: Paint,
     pub stroke: Option<Stroke>,
     pub clip_path: Option<String>,
+    /// The `fill-rule` property (`nonzero` default, `evenodd`).
+    pub fill_rule: FillRule,
     /// The fill's opacity (`fill-opacity`, `0.0..=1.0`).
     #[cfg(feature = "gradients")]
     pub fill_opacity: f32,
@@ -522,6 +532,11 @@ impl TreeBuilder<'_> {
             fill,
             stroke: Some(stroke),
             clip_path: property("clip-path").map(str::to_string),
+            fill_rule: if property("fill-rule") == Some("evenodd") {
+                FillRule::EvenOdd
+            } else {
+                FillRule::NonZero
+            },
             #[cfg(feature = "gradients")]
             fill_opacity: opacity_attribute(property("fill-opacity")),
             #[cfg(feature = "gradients")]

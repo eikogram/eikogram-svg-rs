@@ -276,3 +276,19 @@ fn rasterize_many_shapes_within_budget() {
          set EIKOGRAM_SVG_RASTER_BUDGET_MS to override"
     );
 }
+
+#[test]
+fn svg_evenodd_fill_rule_leaves_holes_unfilled() {
+    let source = concat!(
+        "<svg xmlns=\"http://www.w3.org/2000/svg\" width=\"100\" height=\"100\">",
+        "<path d=\"M10 10 H90 V90 H10 Z M30 30 H70 V70 H30 Z\" ",
+        "style=\"fill:#000000;fill-rule:evenodd\"/>",
+        "</svg>"
+    );
+    let drawing = SvgSource::new(source)
+        .to_drawing()
+        .expect("even-odd path projects");
+    let surface = rasterize(&drawing, &RasterOptions::new(1.0)).expect("faithful raster");
+    assert_eq!(pixel(&surface, 20, 20), [0, 0, 0, 255]);
+    assert_eq!(pixel(&surface, 50, 50), [0, 0, 0, 0]);
+}
