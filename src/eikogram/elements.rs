@@ -370,6 +370,9 @@ impl TreeBuilder<'_> {
         if name == "clipPath" {
             return self.clip_path(node, root);
         }
+        if name == "text" && node.child_elements().next().is_some() {
+            return self.rich_text(node);
+        }
         let kind = match name.as_str() {
             "rect" => self.rect(node)?,
             "ellipse" => self.ellipse(node)?,
@@ -392,6 +395,97 @@ impl TreeBuilder<'_> {
         }
         let id = self.elements.len();
         self.elements.push(Element { id, kind, children });
+        Ok(id)
+    }
+
+    /// Flattens a `<text>` element containing `<tspan>`/`<a>` children
+    /// into positioned text runs, inheriting presentation properties and
+    /// the parent transform the way SVG text layout does.
+    fn rich_text(&mut self, node: &crate::Element) -> Result<usize, String> {
+        let props = collect_text_props(node, &std::collections::HashMap::new());
+        let transform = node.attribute("transform").map(str::to_string);
+        let x = crate::eikogram::attributes::parse_float(node.attribute("x"), 0.0);
+        let y = crate::eikogram::attributes::parse_float(node.attribute("y"), 0.0);
+        let mut children = Vec::new();
+        let direct = direct_text(node);
+        if !direct.trim().is_empty() {
+            children.push(self.build_text_run(&props, x, y, transform.as_deref(), direct)?);
+        }
+        for child in node.child_elements() {
+            self.collect_text_runs(child, &props, x, y, transform.as_deref(), &mut children)?;
+        }
+        let id = self.elements.len();
+        self.elements.push(Element {
+            id,
+            kind: Kind::Open {
+                name: "text".to_string(),
+            },
+            children,
+        });
+        Ok(id)
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    fn collect_text_runs(
+        &mut self,
+        node: &crate::Element,
+        parent_props: &std::collections::HashMap<String, String>,
+        parent_x: f64,
+        parent_y: f64,
+        parent_transform: Option<&str>,
+        out: &mut Vec<usize>,
+    ) -> Result<(), String> {
+        let props = collect_text_props(node, parent_props);
+        let x = match node.attribute("x") {
+            Some(_) => crate::eikogram::attributes::parse_float(node.attribute("x"), 0.0),
+            None => parent_x,
+        } + crate::eikogram::attributes::parse_float(node.attribute("dx"), 0.0);
+        let y = match node.attribute("y") {
+            Some(_) => crate::eikogram::attributes::parse_float(node.attribute("y"), 0.0),
+            None => parent_y,
+        } + crate::eikogram::attributes::parse_float(node.attribute("dy"), 0.0);
+        let transform = node.attribute("transform").or(parent_transform);
+        let name = node.local_name();
+        let text_bearing = matches!(name, "tspan" | "a" | "textPath" | "tref" | "altGlyph");
+        let direct = direct_text(node);
+        if !direct.is_empty() && (text_bearing || !direct.trim().is_empty()) {
+            out.push(self.build_text_run(&props, x, y, transform, direct)?);
+        }
+        for child in node.child_elements() {
+            self.collect_text_runs(child, &props, x, y, transform, out)?;
+        }
+        Ok(())
+    }
+
+    fn build_text_run(
+        &mut self,
+        props: &std::collections::HashMap<String, String>,
+        x: f64,
+        y: f64,
+        transform: Option<&str>,
+        content: String,
+    ) -> Result<usize, String> {
+        let mut run = crate::Element::new("text");
+        let mut keys: Vec<&String> = props.keys().collect();
+        keys.sort();
+        for key in keys {
+            if let Some(value) = props.get(key) {
+                run.set_attribute(key, value);
+            }
+        }
+        run.set_attribute("x", &format!("{x}"));
+        run.set_attribute("y", &format!("{y}"));
+        if let Some(transform) = transform {
+            run.set_attribute("transform", transform);
+        }
+        run.children.push(crate::Node::Text(crate::Text(content)));
+        let kind = self.text(&run)?;
+        let id = self.elements.len();
+        self.elements.push(Element {
+            id,
+            kind,
+            children: Vec::new(),
+        });
         Ok(id)
     }
 
@@ -857,6 +951,53 @@ fn node_text(node: &crate::Element) -> String {
             crate::Node::Text(text) => out.push_str(&text.0),
             crate::Node::CData(content) => out.push_str(content),
             _ => {}
+        }
+    }
+    out
+}
+
+fn direct_text(node: &crate::Element) -> String {
+    node_text(node)
+}
+
+/// Presentation properties inherited by flattened text runs: parent
+/// values first, then the node's own attributes, then inline `style`.
+fn collect_text_props(
+    node: &crate::Element,
+    parent: &std::collections::HashMap<String, String>,
+) -> std::collections::HashMap<String, String> {
+    const PROPS: &[&str] = &[
+        "fill",
+        "fill-opacity",
+        "fill-rule",
+        "stroke",
+        "stroke-width",
+        "stroke-dasharray",
+        "stroke-dashoffset",
+        "stroke-linecap",
+        "stroke-linejoin",
+        "stroke-miterlimit",
+        "stroke-opacity",
+        "opacity",
+        "clip-path",
+        "color",
+        "font-family",
+        "font-size",
+        "font-weight",
+        "font-style",
+        "text-anchor",
+    ];
+    let mut out = parent.clone();
+    for property in PROPS {
+        if let Some(value) = node.attribute(property) {
+            out.insert((*property).to_string(), value.to_string());
+        }
+    }
+    if let Some(style) = node.attribute("style") {
+        for (property, value) in crate::simple_css::declarations(style) {
+            if PROPS.contains(&property.as_str()) {
+                out.insert(property, value);
+            }
         }
     }
     out
