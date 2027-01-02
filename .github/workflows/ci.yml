@@ -34,3 +34,6 @@ jobs:
 
       - name: Run tests (gradients feature)
         run: cargo test --features gradients --locked
+
+      - name: SVG raster performance budget
+        run: cargo test --locked --test raster rasterize_many_shapes_within_budget -- --ignored --nocapture

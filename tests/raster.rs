@@ -232,3 +232,47 @@ fn svg_viewbox_centres_with_default_preserve_aspect_ratio() {
     assert_eq!(pixel(&surface, 100, 50), [255, 0, 0, 255]);
     assert_eq!(pixel(&surface, 190, 50), [0, 0, 0, 0]);
 }
+
+#[test]
+#[ignore = "performance budget gate; run explicitly with --ignored or in CI"]
+fn rasterize_many_shapes_within_budget() {
+    let budget_ms = std::env::var("EIKOGRAM_SVG_RASTER_BUDGET_MS")
+        .ok()
+        .and_then(|value| value.parse::<u128>().ok())
+        .unwrap_or(10_000);
+    let mut source = String::from(
+        "<svg xmlns=\"http://www.w3.org/2000/svg\" width=\"800\" height=\"800\" viewBox=\"0 0 800 800\">",
+    );
+    for index in 0..400 {
+        let x = (index % 20) * 40;
+        let y = (index / 20) * 40;
+        let colour = index % 3;
+        let fill = match colour {
+            0 => "#ff0000",
+            1 => "#00ff00",
+            _ => "#0000ff",
+        };
+        source.push_str(&format!(
+            "<rect x=\"{x}\" y=\"{y}\" width=\"30\" height=\"30\" fill=\"{fill}\"/>"
+        ));
+        source.push_str(&format!(
+            "<circle cx=\"{}\" cy=\"{}\" r=\"12\" fill=\"{fill}\"/>",
+            x + 15,
+            y + 15
+        ));
+    }
+    source.push_str("</svg>");
+    let drawing = SvgSource::new(source)
+        .to_drawing()
+        .expect("SVG source projects into a drawing");
+    let start = std::time::Instant::now();
+    let surface = rasterize(&drawing, &RasterOptions::new(1.0)).expect("faithful raster");
+    let elapsed_ms = start.elapsed().as_millis();
+    assert_eq!((surface.width, surface.height), (800, 800));
+    println!("raster 800 shapes: {elapsed_ms} ms");
+    assert!(
+        elapsed_ms <= budget_ms,
+        "SVG rasterization took {elapsed_ms} ms, over the {budget_ms} ms budget; \
+         set EIKOGRAM_SVG_RASTER_BUDGET_MS to override"
+    );
+}
