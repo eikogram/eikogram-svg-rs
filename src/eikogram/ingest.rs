@@ -138,6 +138,78 @@ pub struct Viewport {
 /// Fails on the reference translation's raised conditions (malformed
 /// values, scaled-range overflow).
 pub fn ingest(tree: &Tree, viewport: Viewport, scaler: Scaler) -> Result<Drawing, IngestFailure> {
+    let Viewport {
+        width,
+        height,
+        view_box,
+    } = viewport;
+    let transform = view_box_matrix(width, height, view_box, None);
+    ingest_inner(tree, viewport, scaler, transform)
+}
+
+/// Ingests with the root `preserveAspectRatio` attribute governing the
+/// viewBox-to-viewport transform.
+pub(crate) fn ingest_with_aspect_ratio(
+    tree: &Tree,
+    viewport: Viewport,
+    scaler: Scaler,
+    preserve_aspect_ratio: Option<&str>,
+) -> Result<Drawing, IngestFailure> {
+    let Viewport {
+        width,
+        height,
+        view_box,
+    } = viewport;
+    let transform = view_box_matrix(width, height, view_box, preserve_aspect_ratio);
+    ingest_inner(tree, viewport, scaler, transform)
+}
+
+/// The viewBox-to-viewport transform in the drawing's row-vector matrix
+/// convention, or `None` when the mapping is absent, invalid, or identity.
+fn view_box_matrix(
+    width: f64,
+    height: f64,
+    view_box: Option<[f64; 4]>,
+    preserve_aspect_ratio: Option<&str>,
+) -> Option<Matrix> {
+    let view_box = view_box?;
+    if !(width.is_finite()
+        && height.is_finite()
+        && width > 0.0
+        && height > 0.0
+        && view_box.iter().all(|value| value.is_finite())
+        && view_box[2] > 0.0
+        && view_box[3] > 0.0)
+    {
+        return None;
+    }
+    let affine = crate::doc_style::viewbox_transform_with(
+        ([view_box[0], view_box[1]], view_box[2], view_box[3]),
+        width,
+        height,
+        preserve_aspect_ratio.unwrap_or("xMidYMid meet"),
+    );
+    let [a, b, c, d, e, f] = affine.as_coeffs();
+    if ![a, b, c, d, e, f].iter().all(|value| value.is_finite()) {
+        return None;
+    }
+    let matrix = Matrix {
+        m11: a,
+        m12: b,
+        m21: c,
+        m22: d,
+        dx: e,
+        dy: f,
+    };
+    (!matrix_identity(&matrix)).then_some(matrix)
+}
+
+fn ingest_inner(
+    tree: &Tree,
+    viewport: Viewport,
+    scaler: Scaler,
+    view_box_transform: Option<Matrix>,
+) -> Result<Drawing, IngestFailure> {
     let registry = ClipPathRegistry::from_tree(tree);
     let Viewport {
         width,
@@ -206,8 +278,24 @@ pub fn ingest(tree: &Tree, viewport: Viewport, scaler: Scaler) -> Result<Drawing
         Some(group) => tree.children(group).to_vec(),
         None => tree.children(tree.root).to_vec(),
     };
+    // A viewBox mapping that differs from the identity wraps all content,
+    // carrying its translation scaled like the group records above.
+    let wire_transform = view_box_transform.map(|mut transform| {
+        if ingest.scaler.scaled() {
+            let factor = ingest.scaler.factor() as f64;
+            transform.dx *= factor;
+            transform.dy *= factor;
+        }
+        transform
+    });
+    if let Some(transform) = wire_transform {
+        ingest.emit(Item::GroupOpen { transform });
+    }
     for child in roots {
         ingest.dispatch(child)?;
+    }
+    if wire_transform.is_some() {
+        ingest.emit(Item::GroupClose);
     }
     Ok(Drawing {
         canvas,

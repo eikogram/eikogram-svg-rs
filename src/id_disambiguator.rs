@@ -227,10 +227,8 @@ fn rewrite_element(
     }
     for attribute in &mut element.attributes {
         match attribute.name.as_str() {
-            "id" => {
-                if ids.contains_key(&attribute.value) {
-                    attribute.value = format!("{}{}", attribute.value, suffix);
-                }
+            "id" if ids.contains_key(&attribute.value) => {
+                attribute.value = format!("{}{}", attribute.value, suffix);
             }
             "xlink:href" | "href" => {
                 let trimmed = attribute.value.trim();

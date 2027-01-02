@@ -304,9 +304,30 @@ pub fn build_tree(document: &crate::Document, source: &str) -> Result<Tree, Stri
         .root
         .as_ref()
         .map(|root| {
+            let view_box = root
+                .attribute("viewBox")
+                .and_then(crate::doc_style::parse_viewbox);
+            let width = crate::eikogram::attributes::parse_length_px(
+                root.attribute("width"),
+                view_box.map(|(_, vw, _)| vw),
+                0.0,
+            );
+            let height = crate::eikogram::attributes::parse_length_px(
+                root.attribute("height"),
+                view_box.map(|(_, _, vh)| vh),
+                0.0,
+            );
             [
-                crate::eikogram::attributes::parse_float(root.attribute("width"), 0.0),
-                crate::eikogram::attributes::parse_float(root.attribute("height"), 0.0),
+                if width > 0.0 {
+                    width
+                } else {
+                    view_box.map_or(0.0, |(_, vw, _)| vw)
+                },
+                if height > 0.0 {
+                    height
+                } else {
+                    view_box.map_or(0.0, |(_, _, vh)| vh)
+                },
             ]
         })
         .unwrap_or([0.0, 0.0]);
@@ -375,7 +396,19 @@ impl TreeBuilder<'_> {
     }
 
     fn style(&self, node: &crate::Element) -> Result<Style, String> {
-        let fill = Paint::from_fill(node.attribute("fill"))?;
+        // Presentation attributes are overridden by inline `style`
+        // declarations, which win over stylesheet rules per CSS cascading.
+        let inline: std::collections::HashMap<String, String> = node
+            .attribute("style")
+            .map(|style| crate::simple_css::declarations(style).collect())
+            .unwrap_or_default();
+        let property = |name: &str| -> Option<&str> {
+            inline
+                .get(name)
+                .map(String::as_str)
+                .or_else(|| node.attribute(name))
+        };
+        let fill = Paint::from_fill(property("fill"))?;
         #[cfg(feature = "gradients")]
         if let Paint::Gradient(id) = &fill {
             if !self.gradients.contains_key(id) {
@@ -383,24 +416,24 @@ impl TreeBuilder<'_> {
             }
         }
         let stroke = Stroke::parse(
-            node.attribute("stroke"),
-            node.attribute("stroke-width"),
-            node.attribute("stroke-dasharray"),
-            node.attribute("stroke-linecap"),
-            node.attribute("stroke-linejoin"),
-            node.attribute("stroke-miterlimit"),
+            property("stroke"),
+            property("stroke-width"),
+            property("stroke-dasharray"),
+            property("stroke-linecap"),
+            property("stroke-linejoin"),
+            property("stroke-miterlimit"),
             &fill,
         )?;
         Ok(Style {
             fill,
             stroke: Some(stroke),
-            clip_path: node.attribute("clip-path").map(str::to_string),
+            clip_path: property("clip-path").map(str::to_string),
             #[cfg(feature = "gradients")]
-            fill_opacity: opacity_attribute(node.attribute("fill-opacity")),
+            fill_opacity: opacity_attribute(property("fill-opacity")),
             #[cfg(feature = "gradients")]
-            stroke_opacity: opacity_attribute(node.attribute("stroke-opacity")),
+            stroke_opacity: opacity_attribute(property("stroke-opacity")),
             #[cfg(feature = "gradients")]
-            opacity: opacity_attribute(node.attribute("opacity")),
+            opacity: opacity_attribute(property("opacity")),
         })
     }
 
