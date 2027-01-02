@@ -149,3 +149,86 @@ fn svg_gradient_fill_is_reported_as_a_loss() {
     let report = rasterize(&drawing, &RasterOptions::new(1.0)).expect_err("gradients are loud");
     assert_eq!(report.entries()[0].code, "gradient-fill");
 }
+
+#[test]
+fn svg_three_digit_hex_colour_expands_by_repetition() {
+    let source = concat!(
+        "<svg xmlns=\"http://www.w3.org/2000/svg\" width=\"10\" height=\"10\">",
+        "<rect x=\"0\" y=\"0\" width=\"10\" height=\"10\" style=\"fill:#fff;\"/>",
+        "</svg>"
+    );
+    let drawing = SvgSource::new(source)
+        .to_drawing()
+        .expect("SVG source projects into a drawing");
+    let surface = rasterize(&drawing, &RasterOptions::new(1.0)).expect("faithful raster");
+    assert_eq!(pixel(&surface, 5, 5), [255, 255, 255, 255]);
+}
+
+#[test]
+fn svg_smooth_cubic_oval_is_closed_and_potato_free() {
+    // Minimal repro from t1p: implicit repeated S/s commands must reflect
+    // the previous cubic control point and stay attached to the contour.
+    let source = concat!(
+        "<svg xmlns=\"http://www.w3.org/2000/svg\" width=\"130\" height=\"110\">",
+        "<path d=\"M50 50c0,27.42,13.09,44.95,33.84,44.95s33.59-17.54,33.59-44.46",
+        "-13.09-45.2-33.84-45.2-33.59,17.54-33.59,44.71Z\" fill=\"#000000\"/>",
+        "</svg>"
+    );
+    let drawing = SvgSource::new(source)
+        .to_drawing()
+        .expect("SVG source projects into a drawing");
+    let surface = rasterize(&drawing, &RasterOptions::new(1.0)).expect("faithful raster");
+    // The oval spans roughly x 50..117.4, y 5.3..95; its centre and four
+    // quadrants are filled, and the surrounding corners stay transparent.
+    assert_eq!(pixel(&surface, 84, 50), [0, 0, 0, 255]);
+    assert_eq!(pixel(&surface, 84, 25), [0, 0, 0, 255]);
+    assert_eq!(pixel(&surface, 84, 75), [0, 0, 0, 255]);
+    assert_eq!(pixel(&surface, 65, 50), [0, 0, 0, 255]);
+    assert_eq!(pixel(&surface, 103, 50), [0, 0, 0, 255]);
+    assert_eq!(pixel(&surface, 10, 10), [0, 0, 0, 0]);
+    assert_eq!(pixel(&surface, 84, 0), [0, 0, 0, 0]);
+}
+
+#[test]
+fn svg_viewbox_scales_root_physical_dimensions() {
+    // Minimal repro from t1p: 100mm at 96 dpi is ~377.95px; the 667-unit
+    // viewBox must scale the teal background and white bar into it.
+    let source = concat!(
+        "<svg xmlns=\"http://www.w3.org/2000/svg\" width=\"100mm\" height=\"100mm\" ",
+        "viewBox=\"0 0 667 667\">",
+        "<rect width=\"667\" height=\"667\" fill=\"#01a9aa\"/>",
+        "<path d=\"M183.55,413.03h-51.13v-164.75h51.13v164.75Z\" fill=\"#ffffff\"/>",
+        "</svg>"
+    );
+    let drawing = SvgSource::new(source)
+        .to_drawing()
+        .expect("SVG source projects into a drawing");
+    assert!((drawing.canvas.width - 100.0 * 96.0 / 25.4).abs() < 1e-3);
+    assert!((drawing.canvas.height - 100.0 * 96.0 / 25.4).abs() < 1e-3);
+    let surface = rasterize(&drawing, &RasterOptions::new(1.0)).expect("faithful raster");
+    assert_eq!(surface.width, 378);
+    assert_eq!(surface.height, 378);
+    // Scaled white bar spans x ~75..104, y ~141..234.
+    assert_eq!(pixel(&surface, 90, 187), [255, 255, 255, 255]);
+    // Background covers the whole viewport, including the far corner.
+    assert_eq!(pixel(&surface, 5, 5), [1, 169, 170, 255]);
+    assert_eq!(pixel(&surface, 370, 370), [1, 169, 170, 255]);
+}
+
+#[test]
+fn svg_viewbox_centres_with_default_preserve_aspect_ratio() {
+    let source = concat!(
+        "<svg xmlns=\"http://www.w3.org/2000/svg\" width=\"200\" height=\"100\" ",
+        "viewBox=\"0 0 10 10\">",
+        "<rect x=\"0\" y=\"0\" width=\"10\" height=\"10\" fill=\"#ff0000\"/>",
+        "</svg>"
+    );
+    let drawing = SvgSource::new(source)
+        .to_drawing()
+        .expect("SVG source projects into a drawing");
+    let surface = rasterize(&drawing, &RasterOptions::new(1.0)).expect("faithful raster");
+    assert_eq!((surface.width, surface.height), (200, 100));
+    assert_eq!(pixel(&surface, 10, 50), [0, 0, 0, 0]);
+    assert_eq!(pixel(&surface, 100, 50), [255, 0, 0, 255]);
+    assert_eq!(pixel(&surface, 190, 50), [0, 0, 0, 0]);
+}

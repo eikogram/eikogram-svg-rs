@@ -61,6 +61,7 @@ pub fn flatten(
             segments.push(("M".to_string(), vec![pen.current]));
         }
         if letter == "A" {
+            pen.clear_controls();
             for (kind, points) in resolve_arc(&mut pen, command) {
                 segments.push((
                     if kind == SegmentKind::Line {
@@ -73,9 +74,8 @@ pub fn flatten(
             }
             continue;
         }
-        let points = resolve_command(&mut pen, command);
-        if let Some(points) = points {
-            segments.push((letter.clone(), points));
+        if let Some((resolved, points)) = resolve_command(&mut pen, command) {
+            segments.push((resolved.to_string(), points));
         }
         if letter != "Z" {
             continue;
@@ -102,25 +102,48 @@ enum SegmentKind {
 fn resolve_command(
     pen: &mut PenState,
     command: &crate::eikogram::path_data::Command,
-) -> Option<Vec<(f64, f64)>> {
+) -> Option<(&'static str, Vec<(f64, f64)>)> {
     match command.upcased().as_str() {
-        "M" | "L" => {
+        "M" => {
+            pen.clear_controls();
             pen.line_to(command);
-            Some(vec![pen.current])
+            Some(("M", vec![pen.current]))
+        }
+        "L" => {
+            pen.clear_controls();
+            pen.line_to(command);
+            Some(("L", vec![pen.current]))
         }
         "H" => {
+            pen.clear_controls();
             pen.h_line_to(command);
-            Some(vec![pen.current])
+            Some(("H", vec![pen.current]))
         }
         "V" => {
+            pen.clear_controls();
             pen.v_line_to(command);
-            Some(vec![pen.current])
+            Some(("V", vec![pen.current]))
         }
         "C" => {
             pen.cubic_to(command);
-            Some(std::mem::take(&mut pen.pending_curve_points))
+            Some(("C", std::mem::take(&mut pen.pending_curve_points)))
         }
-        "Z" => Some(Vec::new()),
+        "S" => {
+            pen.smooth_cubic_to(command);
+            Some(("C", std::mem::take(&mut pen.pending_curve_points)))
+        }
+        "Q" => {
+            pen.quad_to(command);
+            Some(("C", std::mem::take(&mut pen.pending_curve_points)))
+        }
+        "T" => {
+            pen.smooth_quad_to(command);
+            Some(("C", std::mem::take(&mut pen.pending_curve_points)))
+        }
+        "Z" => {
+            pen.clear_controls();
+            Some(("Z", Vec::new()))
+        }
         _ => None,
     }
 }
@@ -174,16 +197,24 @@ pub fn bounds_for(points: &[(f64, f64)]) -> Bounds {
     }
 }
 
-/// The pen state: current position and pending bezier control points.
+/// The pen state: current position, pending bezier control points, and
+/// the last cubic/quadratic control points for `S`/`T` reflection.
 #[derive(Default)]
 struct PenState {
     current: (f64, f64),
     pending_curve_points: Vec<(f64, f64)>,
+    last_cubic_control: Option<(f64, f64)>,
+    last_quad_control: Option<(f64, f64)>,
 }
 
 impl PenState {
     fn close_to(&mut self, point: (f64, f64)) {
         self.current = point;
+    }
+
+    fn clear_controls(&mut self) {
+        self.last_cubic_control = None;
+        self.last_quad_control = None;
     }
 
     fn line_to(&mut self, command: &crate::eikogram::path_data::Command) {
@@ -222,15 +253,90 @@ impl PenState {
             command.args[4],
             command.args[5],
         );
-        if command.absolute() {
-            self.pending_curve_points = vec![(x1, y1), (x2, y2), (x, y)];
-            self.current = (x, y);
+        let (control1, control2, end) = if command.absolute() {
+            ((x1, y1), (x2, y2), (x, y))
         } else {
             let (cx, cy) = self.current;
-            self.pending_curve_points =
-                vec![(cx + x1, cy + y1), (cx + x2, cy + y2), (cx + x, cy + y)];
-            self.current = (cx + x, cy + y);
-        }
+            ((cx + x1, cy + y1), (cx + x2, cy + y2), (cx + x, cy + y))
+        };
+        self.pending_curve_points = vec![control1, control2, end];
+        self.current = end;
+        self.last_cubic_control = Some(control2);
+        self.last_quad_control = None;
+    }
+
+    fn smooth_cubic_to(&mut self, command: &crate::eikogram::path_data::Command) {
+        let (cx, cy) = self.current;
+        let control1 = match self.last_cubic_control {
+            Some(previous) => (2.0 * cx - previous.0, 2.0 * cy - previous.1),
+            None => (cx, cy),
+        };
+        let (x2, y2, x, y) = (
+            command.args[0],
+            command.args[1],
+            command.args[2],
+            command.args[3],
+        );
+        let (control2, end) = if command.absolute() {
+            ((x2, y2), (x, y))
+        } else {
+            ((cx + x2, cy + y2), (cx + x, cy + y))
+        };
+        self.pending_curve_points = vec![control1, control2, end];
+        self.current = end;
+        self.last_cubic_control = Some(control2);
+        self.last_quad_control = None;
+    }
+
+    fn quad_to(&mut self, command: &crate::eikogram::path_data::Command) {
+        let (cx, cy) = self.current;
+        let (x1, y1, x, y) = (
+            command.args[0],
+            command.args[1],
+            command.args[2],
+            command.args[3],
+        );
+        let (control, end) = if command.absolute() {
+            ((x1, y1), (x, y))
+        } else {
+            ((cx + x1, cy + y1), (cx + x, cy + y))
+        };
+        self.last_cubic_control = None;
+        self.last_quad_control = Some(control);
+        self.emit_quadratic(control, end);
+    }
+
+    fn smooth_quad_to(&mut self, command: &crate::eikogram::path_data::Command) {
+        let (cx, cy) = self.current;
+        let control = match self.last_quad_control {
+            Some(previous) => (2.0 * cx - previous.0, 2.0 * cy - previous.1),
+            None => (cx, cy),
+        };
+        let (x, y) = (command.args[0], command.args[1]);
+        let end = if command.absolute() {
+            (x, y)
+        } else {
+            (cx + x, cy + y)
+        };
+        self.last_cubic_control = None;
+        self.last_quad_control = Some(control);
+        self.emit_quadratic(control, end);
+    }
+
+    /// Converts a quadratic segment (`p0`, `control`, `end`) to the
+    /// equivalent cubic and records it as pending curve points.
+    fn emit_quadratic(&mut self, control: (f64, f64), end: (f64, f64)) {
+        let start = self.current;
+        let control1 = (
+            start.0 + 2.0 / 3.0 * (control.0 - start.0),
+            start.1 + 2.0 / 3.0 * (control.1 - start.1),
+        );
+        let control2 = (
+            end.0 + 2.0 / 3.0 * (control.0 - end.0),
+            end.1 + 2.0 / 3.0 * (control.1 - end.1),
+        );
+        self.pending_curve_points = vec![control1, control2, end];
+        self.current = end;
     }
 }
 

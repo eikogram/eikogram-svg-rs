@@ -140,20 +140,27 @@ pub fn document_to_eikogram(
     let Some(root) = &document.root else {
         return Err(IngestFailure::Format("missing root element".to_string()));
     };
+    let view_box = parse_view_box(root.attribute("viewBox"));
+    let width = resolve_viewport_dimension(root.attribute("width"), view_box.map(|vb| vb[2]));
+    let height = resolve_viewport_dimension(root.attribute("height"), view_box.map(|vb| vb[3]));
+    let (width, height) = resolve_intrinsic_dimensions(width, height, view_box);
     let viewport = Viewport {
-        width: crate::eikogram::attributes::parse_float(root.attribute("width"), 0.0),
-        height: crate::eikogram::attributes::parse_float(root.attribute("height"), 0.0),
-        view_box: parse_view_box(root.attribute("viewBox")),
+        width,
+        height,
+        view_box,
     };
+    let aspect = root.attribute("preserveAspectRatio");
     let tree = elements::build_tree(document, source).map_err(IngestFailure::Format)?;
     // The fixed scale keeps decimal coordinates intact; when any value
     // would leave the scaled range, the identity mapping runs instead.
     if needs_scaling(&tree) && safe_for_fixed_scale(&tree).is_ok() {
-        if let Ok(drawing) = ingest(&tree, viewport, Scaler::Fixed(FIXED_FACTOR)) {
+        if let Ok(drawing) =
+            ingest::ingest_with_aspect_ratio(&tree, viewport, Scaler::Fixed(FIXED_FACTOR), aspect)
+        {
             return Ok(drawing);
         }
     }
-    ingest(&tree, viewport, Scaler::Identity)
+    ingest::ingest_with_aspect_ratio(&tree, viewport, Scaler::Identity, aspect)
 }
 
 /// Transforms a VIM drawing into SVG bytes via the SVG model's
@@ -228,6 +235,45 @@ impl ToDrawing for SvgSource {
         svg_to_eikogram(&self.0)
             .map_err(|failure| LossReport::loss("svg-ingest", failure.to_string()))
     }
+}
+
+/// Resolves a root width/height attribute to CSS pixels; absent or empty
+/// values return `None` so the intrinsic-dimension fallback can fill them.
+fn resolve_viewport_dimension(value: Option<&str>, percent_base: Option<f64>) -> Option<f64> {
+    match value {
+        Some(text) if !text.trim().is_empty() => Some(
+            crate::eikogram::attributes::parse_length_px(Some(text), percent_base, 0.0),
+        ),
+        _ => None,
+    }
+}
+
+/// Fills missing viewport dimensions from the viewBox: both missing use
+/// the viewBox extent, one missing follows the viewBox aspect ratio, and a
+/// wholly invalid viewBox leaves missing dimensions at zero.
+fn resolve_intrinsic_dimensions(
+    width: Option<f64>,
+    height: Option<f64>,
+    view_box: Option<[f64; 4]>,
+) -> (f64, f64) {
+    if let Some(view_box) = view_box {
+        let (vw, vh) = (view_box[2], view_box[3]);
+        if vw.is_finite() && vh.is_finite() && vw > 0.0 && vh > 0.0 {
+            match (width, height) {
+                (Some(w), Some(h)) => return (w, h),
+                (None, None) => return (vw, vh),
+                (Some(w), None) => {
+                    let h = if w > 0.0 { w * vh / vw } else { vh };
+                    return (w, h);
+                }
+                (None, Some(h)) => {
+                    let w = if h > 0.0 { h * vw / vh } else { vw };
+                    return (w, h);
+                }
+            }
+        }
+    }
+    (width.unwrap_or(0.0), height.unwrap_or(0.0))
 }
 
 fn parse_view_box(value: Option<&str>) -> Option<[f64; 4]> {

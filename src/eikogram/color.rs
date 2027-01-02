@@ -25,9 +25,9 @@ impl SvgColor {
         if is_hex3(value) {
             let digits: Vec<char> = value[1..].chars().collect();
             return Ok(SvgColor::Rgb {
-                red: (digits[0].to_digit(16).expect("hex digit") * 2) as u8,
-                green: (digits[1].to_digit(16).expect("hex digit") * 2) as u8,
-                blue: (digits[2].to_digit(16).expect("hex digit") * 2) as u8,
+                red: (digits[0].to_digit(16).expect("hex digit") * 17) as u8,
+                green: (digits[1].to_digit(16).expect("hex digit") * 17) as u8,
+                blue: (digits[2].to_digit(16).expect("hex digit") * 17) as u8,
             });
         }
         if is_hex6(value) {
