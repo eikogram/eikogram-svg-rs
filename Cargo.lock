@@ -61,7 +61,7 @@ dependencies = [
 
 [[package]]
 name = "eikogram-svg"
-version = "0.2.6"
+version = "0.2.7"
 dependencies = [
  "data-url",
  "eikogram",
