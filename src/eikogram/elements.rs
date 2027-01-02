@@ -559,15 +559,27 @@ impl TreeBuilder<'_> {
             .children
             .iter()
             .any(|child| matches!(child, crate::Node::CData(content) if content.is_empty()));
+        // Text presentation properties follow the same cascade as paint:
+        // inline `style` declarations override presentation attributes.
+        let inline: std::collections::HashMap<String, String> = node
+            .attribute("style")
+            .map(|style| crate::simple_css::declarations(style).collect())
+            .unwrap_or_default();
+        let property = |name: &str| -> Option<&str> {
+            inline
+                .get(name)
+                .map(String::as_str)
+                .or_else(|| node.attribute(name))
+        };
         Ok(Kind::Text {
             x: crate::eikogram::attributes::parse_float(node.attribute("x"), 0.0),
             y: crate::eikogram::attributes::parse_float(node.attribute("y"), 0.0),
             content,
-            font_family: node.attribute("font-family").map(str::to_string),
-            font_size: crate::eikogram::attributes::parse_float(node.attribute("font-size"), 12.0),
-            font_weight: parse_weight(node.attribute("font-weight")),
-            italic: node.attribute("font-style") == Some("italic"),
-            text_anchor: node.attribute("text-anchor").unwrap_or("start").to_string(),
+            font_family: property("font-family").map(str::to_string),
+            font_size: crate::eikogram::attributes::parse_float(property("font-size"), 12.0),
+            font_weight: parse_weight(property("font-weight")),
+            italic: property("font-style") == Some("italic"),
+            text_anchor: property("text-anchor").unwrap_or("start").to_string(),
             style: self.style(node)?,
             transform: if rotation.is_some() {
                 Matrix::identity()
