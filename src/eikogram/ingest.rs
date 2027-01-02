@@ -8,7 +8,7 @@
 use std::collections::HashMap;
 
 use crate::eikogram::clip_registry::{header_group, unused_rectangle_bounds, ClipPathRegistry};
-use crate::eikogram::elements::{Kind, LineKind, PathKind, Style, Tree};
+use crate::eikogram::elements::{FillRule, Kind, LineKind, PathKind, Style, Tree};
 use crate::eikogram::flattener::{self, SubPath};
 use crate::eikogram::paint::Paint;
 use eikogram::{
@@ -1370,6 +1370,9 @@ impl<'a> Ingest<'a> {
         style: &Style,
     ) -> Result<Draw, IngestFailure> {
         let unfilled = matches!(style.fill, Paint::Null);
+        let normalized = (style.fill_rule == FillRule::EvenOdd && !unfilled)
+            .then(|| normalize_evenodd(subpaths));
+        let subpaths: &[SubPath] = normalized.as_deref().unwrap_or(subpaths);
         let stroke_null = style
             .stroke
             .as_ref()
@@ -1808,6 +1811,190 @@ fn clip_bounds_of_resolved(tree: &Tree, clip: usize) -> Option<[f64; 4]> {
         Kind::ClipPath { clip_bounds, .. } => *clip_bounds,
         _ => None,
     }
+}
+
+/// Renormalizes even-odd filled contours to the non-zero winding rule by
+/// orienting each contour according to its nesting depth (even depths keep
+/// positive orientation, odd depths are reversed). Intersecting or
+/// self-intersecting contours are left as-is.
+fn normalize_evenodd(subpaths: &[SubPath]) -> Vec<SubPath> {
+    if subpaths.len() < 2 {
+        return subpaths.to_vec();
+    }
+    let contours: Vec<Vec<(f64, f64)>> = subpaths.iter().map(contour_points).collect();
+    let mut out = Vec::with_capacity(subpaths.len());
+    for (index, subpath) in subpaths.iter().enumerate() {
+        let polygon = &contours[index];
+        if polygon.len() < 3 {
+            out.push(subpath.clone());
+            continue;
+        }
+        let probe = polygon[0];
+        let depth = contours
+            .iter()
+            .enumerate()
+            .filter(|(other, poly)| {
+                *other != index && poly.len() >= 3 && point_in_polygon(probe, poly)
+            })
+            .count();
+        let target_sign = if depth % 2 == 0 { 1.0 } else { -1.0 };
+        let area = signed_area(polygon);
+        if area.abs() > 1e-12 && area.signum() != target_sign {
+            out.push(reverse_subpath(subpath));
+        } else {
+            out.push(subpath.clone());
+        }
+    }
+    out
+}
+
+fn contour_points(subpath: &SubPath) -> Vec<(f64, f64)> {
+    let mut points = Vec::new();
+    let mut current = (0.0_f64, 0.0_f64);
+    for (letter, seg_points) in &subpath.segments {
+        match letter.as_str() {
+            "M" => {
+                if let Some(&point) = seg_points.first() {
+                    current = point;
+                    points.push(point);
+                }
+            }
+            "L" | "H" | "V" => {
+                if let Some(&point) = seg_points.first() {
+                    current = point;
+                    points.push(point);
+                }
+            }
+            "C" => {
+                if let [c1, c2, end] = seg_points.as_slice() {
+                    for step in 1..=8 {
+                        let t = step as f64 / 8.0;
+                        let mt = 1.0 - t;
+                        let x = mt * mt * mt * current.0
+                            + 3.0 * mt * mt * t * c1.0
+                            + 3.0 * mt * t * t * c2.0
+                            + t * t * t * end.0;
+                        let y = mt * mt * mt * current.1
+                            + 3.0 * mt * mt * t * c1.1
+                            + 3.0 * mt * t * t * c2.1
+                            + t * t * t * end.1;
+                        points.push((x, y));
+                    }
+                    current = *end;
+                }
+            }
+            _ => {}
+        }
+    }
+    points
+}
+
+fn signed_area(points: &[(f64, f64)]) -> f64 {
+    let mut sum = 0.0;
+    for index in 0..points.len() {
+        let (x1, y1) = points[index];
+        let (x2, y2) = points[(index + 1) % points.len()];
+        sum += x1 * y2 - x2 * y1;
+    }
+    sum / 2.0
+}
+
+fn point_in_polygon(point: (f64, f64), polygon: &[(f64, f64)]) -> bool {
+    let (px, py) = point;
+    let mut inside = false;
+    let mut j = polygon.len().saturating_sub(1);
+    for i in 0..polygon.len() {
+        let (xi, yi) = polygon[i];
+        let (xj, yj) = polygon[j];
+        if (yi > py) != (yj > py) && px < (xj - xi) * (py - yi) / (yj - yi) + xi {
+            inside = !inside;
+        }
+        j = i;
+    }
+    inside
+}
+
+fn reverse_subpath(subpath: &SubPath) -> SubPath {
+    let closed = subpath
+        .segments
+        .last()
+        .is_some_and(|(letter, _)| letter == "Z");
+    let mut records: Vec<ReversedRecord> = Vec::new();
+    let mut current = (0.0_f64, 0.0_f64);
+    for (letter, seg_points) in &subpath.segments {
+        match letter.as_str() {
+            "M" => {
+                if let Some(&point) = seg_points.first() {
+                    current = point;
+                }
+            }
+            "L" | "H" | "V" => {
+                if let Some(&point) = seg_points.first() {
+                    records.push(ReversedRecord::Line {
+                        from: current,
+                        to: point,
+                    });
+                    current = point;
+                }
+            }
+            "C" => {
+                if let [c1, c2, end] = seg_points.as_slice() {
+                    records.push(ReversedRecord::Cubic {
+                        from: current,
+                        c1: *c1,
+                        c2: *c2,
+                        to: *end,
+                    });
+                    current = *end;
+                }
+            }
+            _ => {}
+        }
+    }
+    let Some(last) = records.last() else {
+        return subpath.clone();
+    };
+    let start = match last {
+        ReversedRecord::Line { to, .. } | ReversedRecord::Cubic { to, .. } => *to,
+    };
+    let mut segments = vec![("M".to_string(), vec![start])];
+    for record in records.iter().rev() {
+        match record {
+            ReversedRecord::Line { from, .. } => {
+                segments.push(("L".to_string(), vec![*from]));
+            }
+            ReversedRecord::Cubic { from, c1, c2, .. } => {
+                segments.push(("C".to_string(), vec![*c2, *c1, *from]));
+            }
+        }
+    }
+    if closed {
+        segments.push(("Z".to_string(), Vec::new()));
+    }
+    let points: Vec<(f64, f64)> = segments
+        .iter()
+        .flat_map(|(_, seg_points)| seg_points.iter().copied())
+        .collect();
+    let bounds = crate::eikogram::flattener::bounds_for(&points);
+    SubPath {
+        shape_kind: subpath.shape_kind,
+        points,
+        bounds,
+        segments,
+    }
+}
+
+enum ReversedRecord {
+    Line {
+        from: (f64, f64),
+        to: (f64, f64),
+    },
+    Cubic {
+        from: (f64, f64),
+        c1: (f64, f64),
+        c2: (f64, f64),
+        to: (f64, f64),
+    },
 }
 
 fn matrix_identity(matrix: &Matrix) -> bool {
